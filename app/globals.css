@@ -1,8 +1,7 @@
 @import "tailwindcss";
 
-@theme inline {
+@theme {
   /* ===== COLORS ===== */
-
   /* Primary Colors */
   --color-primary-50: #fef9f1;
   --color-primary-100: #fdf3e2;
