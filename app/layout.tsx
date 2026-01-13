@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { Toaster } from "sonner";
-
+import { Analytics } from "@vercel/analytics/next"
 export const metadata: Metadata = {
   title: "3D Printer SaaS - In 3D Theo Yêu Cầu",
   description: "Dịch vụ in 3D chuyên nghiệp - Upload model, tùy chỉnh và đặt hàng ngay",
@@ -24,6 +24,7 @@ export default function RootLayout({
         <QueryProvider>
           {children}
           <Toaster position="top-right" richColors />
+          <Analytics />
         </QueryProvider>
       </body>
     </html>
