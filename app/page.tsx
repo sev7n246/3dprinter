@@ -151,7 +151,7 @@ export default function Home() {
             { step: 4, icon: '📦', title: 'Nhận Hàng', desc: 'Nhận sản phẩm tại nhà trong 3-5 ngày' },
           ].map((item) => (
             <div key={item.step} className="text-center">
-              <div className="w-16 h-16 bg-primary-500 text-white font-display font-bold text-2xl flex items-center justify-center mx-auto mb-4">
+              <div className="w-16 h-16 rounded-full bg-primary-500 text-white font-display font-bold text-2xl flex items-center justify-center mx-auto mb-4 shadow-lg">
                 {item.step}
               </div>
               <div className="text-4xl mb-3">{item.icon}</div>
