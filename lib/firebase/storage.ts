@@ -63,6 +63,55 @@ export async function uploadModelFile(
 }
 
 /**
+ * Upload avatar người dùng
+ */
+export async function uploadAvatar(
+  file: File,
+  userId: string,
+  onProgress?: (progress: number) => void
+): Promise<string> {
+  // Validate file
+  const validation = validateImageFile(file);
+  if (!validation.valid) {
+    throw new Error(validation.error);
+  }
+
+  const timestamp = Date.now();
+  const extension = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
+  const fileName = `avatar_${timestamp}${extension}`;
+  const path = `avatars/${userId}/${fileName}`;
+
+  return uploadFile(file, path, onProgress);
+}
+
+/**
+ * Validate file ảnh
+ */
+export function validateImageFile(file: File): {
+  valid: boolean;
+  error?: string;
+} {
+  const maxSize = 5 * 1024 * 1024; // 5MB
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
+  if (!allowedTypes.includes(file.type)) {
+    return {
+      valid: false,
+      error: 'Định dạng file không hợp lệ. Chỉ chấp nhận JPEG, PNG, GIF, WebP',
+    };
+  }
+
+  if (file.size > maxSize) {
+    return {
+      valid: false,
+      error: 'File vượt quá kích thước cho phép (5MB)',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
  * Xóa file từ Storage
  */
 export async function deleteFile(fileUrl: string): Promise<void> {

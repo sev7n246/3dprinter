@@ -1,14 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
-import { Card, CardHeader, CardBody, CardFooter } from '@/components/ui/Card';
+import { Card, CardHeader, CardBody } from '@/components/ui/Card';
+import { OrderManagement, MaterialManagement, CustomerManagement, AdminSettings } from '@/components/admin';
 import { useUserStore } from '@/store/userStore';
 import { logoutUser } from '@/lib/firebase/auth';
 import { formatPrice } from '@/lib/pricing/engine';
+import { useOrderStats, useAdminOrders } from '@/hooks/useAdminOrders';
+import { Order, OrderStatus } from '@/types/models';
+import { Timestamp } from 'firebase/firestore';
 import {
   LayoutDashboard,
   Package,
@@ -21,52 +25,33 @@ import {
   AlertCircle,
   CheckCircle,
   Clock,
-  Box
+  Box,
+  Loader2,
+  Printer,
 } from 'lucide-react';
 
-// Mock data for admin dashboard
-const MOCK_STATS = {
-  totalOrders: 156,
-  pendingOrders: 12,
-  completedOrders: 128,
-  cancelledOrders: 16,
-  totalRevenue: 45750000,
-  totalCustomers: 89,
-  activePrints: 8,
-};
-
-const MOCK_RECENT_ORDERS = [
-  {
-    id: '156',
-    customer: 'Nguyễn Văn A',
-    model: 'Custom Bracket.stl',
-    status: 'pending',
-    total: 250000,
-    date: '2026-01-12 14:30',
-  },
-  {
-    id: '155',
-    customer: 'Trần Thị B',
-    model: 'Phone Stand.stl',
-    status: 'printing',
-    total: 180000,
-    date: '2026-01-12 10:15',
-  },
-  {
-    id: '154',
-    customer: 'Lê Văn C',
-    model: 'Gear Assembly.stl',
-    status: 'completed',
-    total: 420000,
-    date: '2026-01-11 16:45',
-  },
-];
+// Helper to format Firestore Timestamp
+function formatDate(timestamp: Timestamp | undefined): string {
+  if (!timestamp) return '-';
+  const date = timestamp.toDate();
+  return date.toLocaleDateString('vi-VN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function AdminPage() {
   const router = useRouter();
-  const { user, setUser } = useUserStore();
+  const { user, setUser, isHydrated } = useUserStore();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'customers' | 'materials' | 'settings'>('dashboard');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  // Fetch real stats and orders from Firestore
+  const { stats, isLoading: statsLoading } = useOrderStats();
+  const { orders: recentOrders, isLoading: ordersLoading } = useAdminOrders();
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -82,8 +67,27 @@ export default function AdminPage() {
     }
   };
 
-  // Check if user is admin
-  if (!user || user.role !== 'admin') {
+  // Redirect to login if not authenticated (only after hydration)
+  useEffect(() => {
+    if (isHydrated && !user) {
+      router.push('/login?redirect=/admin');
+    }
+  }, [user, router, isHydrated]);
+
+  // Show loading while hydrating or redirecting
+  if (!isHydrated || !user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-primary-50 to-secondary-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto mb-4"></div>
+          <p className="text-neutral-600">Đang chuyển hướng...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Check if user is admin (after auth check)
+  if (user.role !== 'admin') {
     return (
       <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-error-50 to-warning-50 flex items-center justify-center">
         <Card className="max-w-md">
@@ -98,18 +102,16 @@ export default function AdminPage() {
               </p>
             </div>
             <div className="flex gap-3">
-              <Link href="/" className="flex-1">
+              <Link href="/dashboard" className="flex-1">
                 <Button variant="primary" size="lg" fullWidth>
+                  Về Dashboard
+                </Button>
+              </Link>
+              <Link href="/" className="flex-1">
+                <Button variant="outline" size="lg" fullWidth>
                   Trang Chủ
                 </Button>
               </Link>
-              {!user && (
-                <Link href="/login" className="flex-1">
-                  <Button variant="outline" size="lg" fullWidth>
-                    Đăng Nhập
-                  </Button>
-                </Link>
-              )}
             </div>
           </CardBody>
         </Card>
@@ -117,11 +119,15 @@ export default function AdminPage() {
     );
   }
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: OrderStatus) => {
     const badges = {
+      pending: { label: 'Chờ xử lý', color: 'bg-warning-100 text-warning-700', icon: Clock },
+      payment_processing: { label: 'Đang thanh toán', color: 'bg-warning-100 text-warning-700', icon: Clock },
+      paid: { label: 'Đã thanh toán', color: 'bg-primary-100 text-primary-700', icon: CheckCircle },
+      printing: { label: 'Đang in', color: 'bg-secondary-100 text-secondary-700', icon: Printer },
       completed: { label: 'Hoàn thành', color: 'bg-accent-100 text-accent-700', icon: CheckCircle },
-      printing: { label: 'Đang in', color: 'bg-secondary-100 text-secondary-700', icon: Clock },
-      pending: { label: 'Chờ xử lý', color: 'bg-warning-100 text-warning-700', icon: AlertCircle },
+      shipped: { label: 'Đang giao', color: 'bg-primary-100 text-primary-700', icon: Package },
+      delivered: { label: 'Đã giao', color: 'bg-accent-100 text-accent-700', icon: CheckCircle },
       cancelled: { label: 'Đã hủy', color: 'bg-error-100 text-error-700', icon: AlertCircle },
     };
     const badge = badges[status as keyof typeof badges] || badges.pending;
@@ -132,6 +138,14 @@ export default function AdminPage() {
         {badge.label}
       </span>
     );
+  };
+
+  // Get order summary for recent orders table
+  const getOrderSummary = (order: Order) => {
+    if (order.items.length > 0) {
+      return order.items[0].printJob.modelFileId || 'Model';
+    }
+    return '-';
   };
 
   return (
@@ -199,6 +213,11 @@ export default function AdminPage() {
                     >
                       <ShoppingCart className="w-5 h-5" />
                       Đơn Hàng
+                      {stats && stats.pendingOrders > 0 && (
+                        <span className="ml-auto px-2 py-0.5 bg-warning-500 text-white text-xs font-bold rounded-full">
+                          {stats.pendingOrders}
+                        </span>
+                      )}
                     </button>
                     <button
                       onClick={() => setActiveTab('customers')}
@@ -251,7 +270,11 @@ export default function AdminPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Tổng Đơn Hàng</p>
                             <p className="text-3xl font-bold text-neutral-900">
-                              {MOCK_STATS.totalOrders}
+                              {statsLoading ? (
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                              ) : (
+                                stats?.totalOrders || 0
+                              )}
                             </p>
                           </div>
                           <Package className="w-12 h-12 text-primary-500 opacity-20" />
@@ -265,7 +288,11 @@ export default function AdminPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Chờ Xử Lý</p>
                             <p className="text-3xl font-bold text-warning-600">
-                              {MOCK_STATS.pendingOrders}
+                              {statsLoading ? (
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                              ) : (
+                                stats?.pendingOrders || 0
+                              )}
                             </p>
                           </div>
                           <AlertCircle className="w-12 h-12 text-warning-500 opacity-20" />
@@ -279,7 +306,11 @@ export default function AdminPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Doanh Thu</p>
                             <p className="text-2xl font-bold text-accent-600">
-                              {formatPrice(MOCK_STATS.totalRevenue)}
+                              {statsLoading ? (
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                              ) : (
+                                formatPrice(stats?.totalRevenue || 0)
+                              )}
                             </p>
                           </div>
                           <DollarSign className="w-12 h-12 text-accent-500 opacity-20" />
@@ -291,12 +322,16 @@ export default function AdminPage() {
                       <CardBody>
                         <div className="flex items-center justify-between">
                           <div>
-                            <p className="text-sm text-neutral-600 mb-1">Khách Hàng</p>
+                            <p className="text-sm text-neutral-600 mb-1">Đang In</p>
                             <p className="text-3xl font-bold text-secondary-600">
-                              {MOCK_STATS.totalCustomers}
+                              {statsLoading ? (
+                                <Loader2 className="w-6 h-6 animate-spin" />
+                              ) : (
+                                stats?.printingOrders || 0
+                              )}
                             </p>
                           </div>
-                          <Users className="w-12 h-12 text-secondary-500 opacity-20" />
+                          <Printer className="w-12 h-12 text-secondary-500 opacity-20" />
                         </div>
                       </CardBody>
                     </Card>
@@ -315,32 +350,49 @@ export default function AdminPage() {
                       </div>
                     </CardHeader>
                     <CardBody>
-                      <div className="overflow-x-auto">
-                        <table className="w-full">
-                          <thead>
-                            <tr className="border-b border-neutral-200">
-                              <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">ID</th>
-                              <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Khách Hàng</th>
-                              <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Mô Hình</th>
-                              <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Trạng Thái</th>
-                              <th className="text-right py-3 px-4 text-sm font-medium text-neutral-700">Tổng Tiền</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {MOCK_RECENT_ORDERS.map((order) => (
-                              <tr key={order.id} className="border-b border-neutral-100 hover:bg-neutral-50">
-                                <td className="py-3 px-4 text-sm font-medium text-neutral-900">#{order.id}</td>
-                                <td className="py-3 px-4 text-sm text-neutral-700">{order.customer}</td>
-                                <td className="py-3 px-4 text-sm text-neutral-700">{order.model}</td>
-                                <td className="py-3 px-4">{getStatusBadge(order.status)}</td>
-                                <td className="py-3 px-4 text-sm font-semibold text-right text-primary-600">
-                                  {formatPrice(order.total)}
-                                </td>
+                      {ordersLoading ? (
+                        <div className="flex items-center justify-center py-8">
+                          <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
+                        </div>
+                      ) : recentOrders.length === 0 ? (
+                        <div className="text-center py-8">
+                          <Package className="w-12 h-12 mx-auto text-neutral-300 mb-4" />
+                          <p className="text-neutral-600">Chưa có đơn hàng nào</p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full">
+                            <thead>
+                              <tr className="border-b border-neutral-200">
+                                <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Mã ĐH</th>
+                                <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Khách Hàng</th>
+                                <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Mô Hình</th>
+                                <th className="text-left py-3 px-4 text-sm font-medium text-neutral-700">Trạng Thái</th>
+                                <th className="text-right py-3 px-4 text-sm font-medium text-neutral-700">Tổng Tiền</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody>
+                              {recentOrders.slice(0, 5).map((order) => (
+                                <tr key={order.id} className="border-b border-neutral-100 hover:bg-neutral-50">
+                                  <td className="py-3 px-4 text-sm font-medium text-neutral-900">
+                                    #{order.orderNumber}
+                                  </td>
+                                  <td className="py-3 px-4 text-sm text-neutral-700">
+                                    {order.shippingAddress.fullName}
+                                  </td>
+                                  <td className="py-3 px-4 text-sm text-neutral-700 max-w-[200px] truncate">
+                                    {getOrderSummary(order)}
+                                  </td>
+                                  <td className="py-3 px-4">{getStatusBadge(order.status)}</td>
+                                  <td className="py-3 px-4 text-sm font-semibold text-right text-primary-600">
+                                    {formatPrice(order.pricing.total)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </CardBody>
                   </Card>
 
@@ -354,15 +406,15 @@ export default function AdminPage() {
                       </CardHeader>
                       <CardBody>
                         <div className="space-y-2">
-                          <Button variant="outline" size="md" fullWidth>
+                          <Button variant="outline" size="md" fullWidth onClick={() => setActiveTab('orders')}>
                             <Package className="w-4 h-4 mr-2" />
-                            Tạo Đơn Hàng Mới
+                            Quản Lý Đơn Hàng
                           </Button>
-                          <Button variant="outline" size="md" fullWidth>
+                          <Button variant="outline" size="md" fullWidth onClick={() => setActiveTab('customers')}>
                             <Users className="w-4 h-4 mr-2" />
-                            Thêm Khách Hàng
+                            Xem Khách Hàng
                           </Button>
-                          <Button variant="outline" size="md" fullWidth>
+                          <Button variant="outline" size="md" fullWidth onClick={() => setActiveTab('materials')}>
                             <Box className="w-4 h-4 mr-2" />
                             Quản Lý Vật Liệu
                           </Button>
@@ -379,16 +431,16 @@ export default function AdminPage() {
                       <CardBody>
                         <div className="space-y-3 text-sm text-neutral-600">
                           <p className="flex items-center gap-2">
-                            <Clock className="w-4 h-4 text-secondary-500" />
-                            Đang in: {MOCK_STATS.activePrints} mô hình
+                            <Printer className="w-4 h-4 text-secondary-500" />
+                            Đang in: {stats?.printingOrders || 0} mô hình
                           </p>
                           <p className="flex items-center gap-2">
                             <CheckCircle className="w-4 h-4 text-accent-500" />
-                            Hoàn thành hôm nay: 5 đơn hàng
+                            Hoàn thành: {stats?.completedOrders || 0} đơn hàng
                           </p>
                           <p className="flex items-center gap-2">
                             <TrendingUp className="w-4 h-4 text-primary-500" />
-                            Doanh thu tháng này: {formatPrice(MOCK_STATS.totalRevenue)}
+                            Doanh thu: {formatPrice(stats?.totalRevenue || 0)}
                           </p>
                         </div>
                       </CardBody>
@@ -397,69 +449,17 @@ export default function AdminPage() {
                 </div>
               )}
 
-              {/* Orders Tab */}
-              {activeTab === 'orders' && (
-                <Card>
-                  <CardHeader>
-                    <h3 className="text-xl font-display font-semibold text-neutral-900">
-                      Quản Lý Đơn Hàng
-                    </h3>
-                  </CardHeader>
-                  <CardBody>
-                    <p className="text-neutral-600 text-center py-12">
-                      Tính năng quản lý đơn hàng đang được phát triển...
-                    </p>
-                  </CardBody>
-                </Card>
-              )}
+              {/* Orders Tab - Using OrderManagement Component */}
+              {activeTab === 'orders' && <OrderManagement />}
 
-              {/* Customers Tab */}
-              {activeTab === 'customers' && (
-                <Card>
-                  <CardHeader>
-                    <h3 className="text-xl font-display font-semibold text-neutral-900">
-                      Quản Lý Khách Hàng
-                    </h3>
-                  </CardHeader>
-                  <CardBody>
-                    <p className="text-neutral-600 text-center py-12">
-                      Tính năng quản lý khách hàng đang được phát triển...
-                    </p>
-                  </CardBody>
-                </Card>
-              )}
+              {/* Customers Tab - Using CustomerManagement Component */}
+              {activeTab === 'customers' && <CustomerManagement />}
 
-              {/* Materials Tab */}
-              {activeTab === 'materials' && (
-                <Card>
-                  <CardHeader>
-                    <h3 className="text-xl font-display font-semibold text-neutral-900">
-                      Quản Lý Vật Liệu
-                    </h3>
-                  </CardHeader>
-                  <CardBody>
-                    <p className="text-neutral-600 text-center py-12">
-                      Tính năng quản lý vật liệu đang được phát triển...
-                    </p>
-                  </CardBody>
-                </Card>
-              )}
+              {/* Materials Tab - Using MaterialManagement Component */}
+              {activeTab === 'materials' && <MaterialManagement />}
 
-              {/* Settings Tab */}
-              {activeTab === 'settings' && (
-                <Card>
-                  <CardHeader>
-                    <h3 className="text-xl font-display font-semibold text-neutral-900">
-                      Cài Đặt Hệ Thống
-                    </h3>
-                  </CardHeader>
-                  <CardBody>
-                    <p className="text-neutral-600 text-center py-12">
-                      Tính năng cài đặt đang được phát triển...
-                    </p>
-                  </CardBody>
-                </Card>
-              )}
+              {/* Settings Tab - Using AdminSettings Component */}
+              {activeTab === 'settings' && <AdminSettings />}
             </div>
           </div>
         </div>

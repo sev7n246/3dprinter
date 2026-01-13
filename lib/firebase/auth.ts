@@ -11,16 +11,20 @@ import {
   UserCredential,
   sendPasswordResetEmail,
   updateProfile,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
 } from 'firebase/auth';
 import {
   doc,
   setDoc,
   getDoc,
+  updateDoc,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
 import { auth, db } from './config';
-import { User, UserRole } from '@/types/models';
+import { User, UserRole, UserProfileUpdate } from '@/types/models';
 
 /**
  * Đăng ký người dùng mới
@@ -47,6 +51,8 @@ export async function registerUser(
       email,
       displayName,
       photoURL: null,
+      phone: null,
+      defaultAddress: null,
       role,
       createdAt: serverTimestamp() as Timestamp,
       updatedAt: serverTimestamp() as Timestamp,
@@ -174,4 +180,80 @@ function getAuthErrorMessage(code: string): string {
   };
 
   return errorMessages[code] || 'Đã có lỗi xảy ra. Vui lòng thử lại';
+}
+
+/**
+ * Cập nhật profile người dùng
+ */
+export async function updateUserProfile(
+  uid: string,
+  data: UserProfileUpdate
+): Promise<User> {
+  try {
+    const userRef = doc(db, 'users', uid);
+
+    // Cập nhật Firestore
+    await updateDoc(userRef, {
+      ...data,
+      updatedAt: serverTimestamp(),
+    });
+
+    // Nếu có thay đổi displayName hoặc photoURL, cập nhật Firebase Auth profile
+    const currentUser = auth.currentUser;
+    if (currentUser && (data.displayName || data.photoURL)) {
+      await updateProfile(currentUser, {
+        displayName: data.displayName || currentUser.displayName,
+        photoURL: data.photoURL || currentUser.photoURL,
+      });
+    }
+
+    // Lấy dữ liệu mới
+    const updatedDoc = await getDoc(userRef);
+    if (!updatedDoc.exists()) {
+      throw new Error('Không tìm thấy thông tin người dùng');
+    }
+
+    return {
+      id: uid,
+      ...updatedDoc.data(),
+    } as User;
+  } catch (error: unknown) {
+    console.error('❌ Lỗi cập nhật profile:', error);
+    throw new Error('Không thể cập nhật profile. Vui lòng thử lại');
+  }
+}
+
+/**
+ * Đổi mật khẩu
+ */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  try {
+    const currentUser = auth.currentUser;
+    if (!currentUser || !currentUser.email) {
+      throw new Error('Bạn cần đăng nhập lại để đổi mật khẩu');
+    }
+
+    // Re-authenticate user trước khi đổi mật khẩu
+    const credential = EmailAuthProvider.credential(
+      currentUser.email,
+      currentPassword
+    );
+    await reauthenticateWithCredential(currentUser, credential);
+
+    // Đổi mật khẩu
+    await updatePassword(currentUser, newPassword);
+  } catch (error: unknown) {
+    console.error('❌ Lỗi đổi mật khẩu:', error);
+    const firebaseError = error as { code?: string };
+    if (firebaseError.code === 'auth/wrong-password') {
+      throw new Error('Mật khẩu hiện tại không đúng');
+    }
+    if (firebaseError.code === 'auth/weak-password') {
+      throw new Error('Mật khẩu mới quá yếu. Vui lòng dùng mật khẩu mạnh hơn');
+    }
+    throw new Error('Không thể đổi mật khẩu. Vui lòng thử lại');
+  }
 }

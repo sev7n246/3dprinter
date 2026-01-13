@@ -1,14 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader, CardBody, CardFooter } from '@/components/ui/Card';
+import { ProfileForm, AvatarUploader, ChangePasswordForm, AddressForm } from '@/components/profile';
 import { useUserStore } from '@/store/userStore';
 import { logoutUser } from '@/lib/firebase/auth';
 import { formatPrice } from '@/lib/pricing/engine';
+import { useUserOrders } from '@/hooks/useUserOrders';
+import { Order, OrderStatus } from '@/types/models';
+import { Timestamp } from 'firebase/firestore';
 import {
   User,
   Package,
@@ -19,50 +23,56 @@ import {
   LogOut,
   Settings,
   Upload,
-  ShoppingCart
+  ShoppingCart,
+  Loader2
 } from 'lucide-react';
 
-// Mock data for demonstration
-const MOCK_ORDERS = [
-  {
-    id: '001',
-    status: 'completed',
-    modelName: 'Custom Bracket.stl',
-    material: 'PLA Standard',
-    color: 'Đen',
-    quantity: 2,
-    total: 250000,
-    createdAt: '2026-01-10',
-    completedAt: '2026-01-12',
-  },
-  {
-    id: '002',
-    status: 'printing',
-    modelName: 'Phone Stand.stl',
-    material: 'PETG Strong',
-    color: 'Xanh',
-    quantity: 1,
-    total: 180000,
-    createdAt: '2026-01-11',
-    estimatedCompletion: '2026-01-13',
-  },
-  {
-    id: '003',
-    status: 'pending',
-    modelName: 'Gear Assembly.stl',
-    material: 'ABS Premium',
-    color: 'Trắng',
-    quantity: 3,
-    total: 420000,
-    createdAt: '2026-01-12',
-  },
-];
+// Helper to format Firestore Timestamp to string
+function formatDate(timestamp: Timestamp | undefined): string {
+  if (!timestamp) return '-';
+  const date = timestamp.toDate();
+  return date.toLocaleDateString('vi-VN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+}
 
-export default function DashboardPage() {
+// Loading fallback component
+function DashboardLoading() {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-primary-50 to-secondary-50 flex items-center justify-center">
+      <div className="text-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto mb-4"></div>
+        <p className="text-neutral-600">Đang tải...</p>
+      </div>
+    </div>
+  );
+}
+
+// Main dashboard content component
+function DashboardContent() {
   const router = useRouter();
-  const { user, setUser } = useUserStore();
-  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'models' | 'profile'>('overview');
+  const searchParams = useSearchParams();
+  const { user, setUser, isHydrated } = useUserStore();
+
+  // Check for tab query param
+  const tabParam = searchParams.get('tab');
+  const initialTab = tabParam === 'orders' ? 'orders' : 'overview';
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'models' | 'profile'>(initialTab);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  // Fetch real orders from Firestore
+  const { orders, isLoading: ordersLoading, refetch: refetchOrders } = useUserOrders(user?.id);
+
+  // Calculate stats from real orders
+  const orderStats = {
+    total: orders.length,
+    pending: orders.filter(o => o.status === 'pending' || o.status === 'payment_processing').length,
+    processing: orders.filter(o => o.status === 'paid' || o.status === 'printing').length,
+    completed: orders.filter(o => o.status === 'completed' || o.status === 'shipped' || o.status === 'delivered').length,
+  };
 
   const handleLogout = async () => {
     setIsLoggingOut(true);
@@ -78,41 +88,37 @@ export default function DashboardPage() {
     }
   };
 
-  // Redirect if not logged in
-  if (!user) {
+  // Redirect to login if not authenticated (only after hydration)
+  useEffect(() => {
+    if (isHydrated && !user) {
+      router.push('/login?redirect=/dashboard');
+    }
+  }, [user, router, isHydrated]);
+
+  // Show loading while hydrating or redirecting
+  if (!isHydrated || !user) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-primary-50 to-secondary-50 flex items-center justify-center">
-        <Card className="max-w-md">
-          <CardBody>
-            <p className="text-center text-neutral-600 mb-4">
-              Vui lòng đăng nhập để truy cập Dashboard
-            </p>
-            <div className="flex gap-3">
-              <Link href="/login" className="flex-1">
-                <Button variant="primary" size="lg" fullWidth>
-                  Đăng Nhập
-                </Button>
-              </Link>
-              <Link href="/" className="flex-1">
-                <Button variant="outline" size="lg" fullWidth>
-                  Trang Chủ
-                </Button>
-              </Link>
-            </div>
-          </CardBody>
-        </Card>
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto mb-4"></div>
+          <p className="text-neutral-600">Đang chuyển hướng...</p>
+        </div>
       </div>
     );
   }
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: OrderStatus) => {
     const badges = {
-      completed: { label: 'Hoàn thành', color: 'bg-accent-100 text-accent-700', icon: CheckCircle },
-      printing: { label: 'Đang in', color: 'bg-secondary-100 text-secondary-700', icon: Clock },
       pending: { label: 'Chờ xử lý', color: 'bg-warning-100 text-warning-700', icon: Clock },
+      payment_processing: { label: 'Đang thanh toán', color: 'bg-warning-100 text-warning-700', icon: Clock },
+      paid: { label: 'Đã thanh toán', color: 'bg-primary-100 text-primary-700', icon: CheckCircle },
+      printing: { label: 'Đang in', color: 'bg-secondary-100 text-secondary-700', icon: Clock },
+      completed: { label: 'Hoàn thành', color: 'bg-accent-100 text-accent-700', icon: CheckCircle },
+      shipped: { label: 'Đang giao', color: 'bg-primary-100 text-primary-700', icon: Package },
+      delivered: { label: 'Đã giao', color: 'bg-accent-100 text-accent-700', icon: CheckCircle },
       cancelled: { label: 'Đã hủy', color: 'bg-error-100 text-error-700', icon: XCircle },
     };
-    const badge = badges[status as keyof typeof badges] || badges.pending;
+    const badge = badges[status] || badges.pending;
     const Icon = badge.icon;
     return (
       <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium ${badge.color}`}>
@@ -120,6 +126,19 @@ export default function DashboardPage() {
         {badge.label}
       </span>
     );
+  };
+
+  // Get first material name from order items
+  const getOrderMaterial = (order: Order): string => {
+    if (order.items.length > 0) {
+      return order.items[0].printJob.settings.materialId;
+    }
+    return '-';
+  };
+
+  // Get total quantity from order
+  const getOrderQuantity = (order: Order): number => {
+    return order.items.reduce((sum, item) => sum + item.quantity, 0);
   };
 
   return (
@@ -241,7 +260,7 @@ export default function DashboardPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Tổng Đơn Hàng</p>
                             <p className="text-3xl font-bold text-neutral-900">
-                              {MOCK_ORDERS.length}
+                              {ordersLoading ? '-' : orderStats.total}
                             </p>
                           </div>
                           <Package className="w-12 h-12 text-primary-500 opacity-20" />
@@ -255,7 +274,7 @@ export default function DashboardPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Đang Xử Lý</p>
                             <p className="text-3xl font-bold text-secondary-600">
-                              {MOCK_ORDERS.filter(o => o.status === 'printing' || o.status === 'pending').length}
+                              {ordersLoading ? '-' : orderStats.pending + orderStats.processing}
                             </p>
                           </div>
                           <Clock className="w-12 h-12 text-secondary-500 opacity-20" />
@@ -269,7 +288,7 @@ export default function DashboardPage() {
                           <div>
                             <p className="text-sm text-neutral-600 mb-1">Hoàn Thành</p>
                             <p className="text-3xl font-bold text-accent-600">
-                              {MOCK_ORDERS.filter(o => o.status === 'completed').length}
+                              {ordersLoading ? '-' : orderStats.completed}
                             </p>
                           </div>
                           <CheckCircle className="w-12 h-12 text-accent-500 opacity-20" />
@@ -286,45 +305,64 @@ export default function DashboardPage() {
                       </h3>
                     </CardHeader>
                     <CardBody>
-                      <div className="space-y-4">
-                        {MOCK_ORDERS.slice(0, 3).map((order) => (
-                          <div
-                            key={order.id}
-                            className="flex items-center justify-between p-4 border border-neutral-200 rounded-lg hover:bg-neutral-50 transition-colors"
-                          >
-                            <div className="flex-1">
-                              <div className="flex items-center gap-3 mb-2">
-                                <h4 className="font-semibold text-neutral-900">
-                                  #{order.id} - {order.modelName}
-                                </h4>
-                                {getStatusBadge(order.status)}
+                      {ordersLoading ? (
+                        <div className="flex items-center justify-center py-8">
+                          <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
+                        </div>
+                      ) : orders.length === 0 ? (
+                        <div className="text-center py-8">
+                          <Package className="w-12 h-12 mx-auto text-neutral-300 mb-4" />
+                          <p className="text-neutral-600">Bạn chưa có đơn hàng nào</p>
+                          <Link href="/upload" className="mt-4 inline-block">
+                            <Button variant="primary" size="md">
+                              <Upload className="w-4 h-4 mr-2" />
+                              Tạo Đơn Hàng Đầu Tiên
+                            </Button>
+                          </Link>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {orders.slice(0, 3).map((order) => (
+                            <div
+                              key={order.id}
+                              className="flex items-center justify-between p-4 border border-neutral-200 rounded-lg hover:bg-neutral-50 transition-colors"
+                            >
+                              <div className="flex-1">
+                                <div className="flex items-center gap-3 mb-2">
+                                  <h4 className="font-semibold text-neutral-900">
+                                    #{order.orderNumber}
+                                  </h4>
+                                  {getStatusBadge(order.status)}
+                                </div>
+                                <p className="text-sm text-neutral-600">
+                                  {getOrderMaterial(order)} • x{getOrderQuantity(order)}
+                                </p>
+                                <p className="text-xs text-neutral-500 mt-1">
+                                  Đặt hàng: {formatDate(order.createdAt)}
+                                </p>
                               </div>
-                              <p className="text-sm text-neutral-600">
-                                {order.material} • {order.color} • x{order.quantity}
-                              </p>
-                              <p className="text-xs text-neutral-500 mt-1">
-                                Đặt hàng: {order.createdAt}
-                              </p>
+                              <div className="text-right">
+                                <p className="text-lg font-bold text-primary-600">
+                                  {formatPrice(order.pricing.total)}
+                                </p>
+                              </div>
                             </div>
-                            <div className="text-right">
-                              <p className="text-lg font-bold text-primary-600">
-                                {formatPrice(order.total)}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      )}
                     </CardBody>
-                    <CardFooter>
-                      <Button
-                        variant="outline"
-                        size="md"
-                        fullWidth
-                        onClick={() => setActiveTab('orders')}
-                      >
-                        Xem Tất Cả Đơn Hàng
-                      </Button>
-                    </CardFooter>
+                    {orders.length > 0 && (
+                      <CardFooter>
+                        <Button
+                          variant="outline"
+                          size="md"
+                          fullWidth
+                          onClick={() => setActiveTab('orders')}
+                        >
+                          Xem Tất Cả Đơn Hàng
+                        </Button>
+                      </CardFooter>
+                    )}
                   </Card>
                 </div>
               )}
@@ -334,60 +372,85 @@ export default function DashboardPage() {
                 <div className="space-y-4">
                   <Card>
                     <CardHeader>
-                      <h3 className="text-xl font-display font-semibold text-neutral-900">
-                        Tất Cả Đơn Hàng
-                      </h3>
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xl font-display font-semibold text-neutral-900">
+                          Tất Cả Đơn Hàng
+                        </h3>
+                        <Button variant="ghost" size="sm" onClick={() => refetchOrders()}>
+                          <Loader2 className={`w-4 h-4 mr-2 ${ordersLoading ? 'animate-spin' : ''}`} />
+                          Làm mới
+                        </Button>
+                      </div>
                     </CardHeader>
                     <CardBody>
-                      <div className="space-y-4">
-                        {MOCK_ORDERS.map((order) => (
-                          <div
-                            key={order.id}
-                            className="p-6 border border-neutral-200 rounded-lg hover:shadow-md transition-shadow"
-                          >
-                            <div className="flex items-start justify-between mb-4">
-                              <div>
-                                <h4 className="text-lg font-semibold text-neutral-900 mb-1">
-                                  Đơn Hàng #{order.id}
-                                </h4>
-                                <p className="text-sm text-neutral-600">
-                                  Đặt hàng: {order.createdAt}
+                      {ordersLoading ? (
+                        <div className="flex items-center justify-center py-12">
+                          <Loader2 className="w-8 h-8 animate-spin text-primary-500" />
+                        </div>
+                      ) : orders.length === 0 ? (
+                        <div className="text-center py-12">
+                          <Package className="w-16 h-16 mx-auto text-neutral-300 mb-4" />
+                          <p className="text-neutral-600 mb-4">Bạn chưa có đơn hàng nào</p>
+                          <Link href="/upload">
+                            <Button variant="primary" size="md">
+                              <Upload className="w-4 h-4 mr-2" />
+                              Tạo Đơn Hàng Đầu Tiên
+                            </Button>
+                          </Link>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {orders.map((order) => (
+                            <div
+                              key={order.id}
+                              className="p-6 border border-neutral-200 rounded-lg hover:shadow-md transition-shadow"
+                            >
+                              <div className="flex items-start justify-between mb-4">
+                                <div>
+                                  <h4 className="text-lg font-semibold text-neutral-900 mb-1">
+                                    Đơn Hàng #{order.orderNumber}
+                                  </h4>
+                                  <p className="text-sm text-neutral-600">
+                                    Đặt hàng: {formatDate(order.createdAt)}
+                                  </p>
+                                </div>
+                                {getStatusBadge(order.status)}
+                              </div>
+
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                                <div>
+                                  <p className="text-sm text-neutral-600">Số sản phẩm:</p>
+                                  <p className="font-medium text-neutral-900">{order.items.length} mô hình</p>
+                                </div>
+                                <div>
+                                  <p className="text-sm text-neutral-600">Tổng số lượng:</p>
+                                  <p className="font-medium text-neutral-900">x{getOrderQuantity(order)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-sm text-neutral-600">Vật liệu:</p>
+                                  <p className="font-medium text-neutral-900">{getOrderMaterial(order)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-sm text-neutral-600">Thanh toán:</p>
+                                  <p className="font-medium text-neutral-900">
+                                    {order.paymentStatus === 'completed' ? 'Đã thanh toán' : 'Chưa thanh toán'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-4 border-t border-neutral-200">
+                                <div className="text-sm text-neutral-600">
+                                  {order.printCompletedAt && `Hoàn thành: ${formatDate(order.printCompletedAt)}`}
+                                  {order.shippedAt && ` • Giao hàng: ${formatDate(order.shippedAt)}`}
+                                </div>
+                                <p className="text-xl font-bold text-primary-600">
+                                  {formatPrice(order.pricing.total)}
                                 </p>
                               </div>
-                              {getStatusBadge(order.status)}
                             </div>
-
-                            <div className="grid grid-cols-2 gap-4 mb-4">
-                              <div>
-                                <p className="text-sm text-neutral-600">Mô hình:</p>
-                                <p className="font-medium text-neutral-900">{order.modelName}</p>
-                              </div>
-                              <div>
-                                <p className="text-sm text-neutral-600">Vật liệu:</p>
-                                <p className="font-medium text-neutral-900">{order.material}</p>
-                              </div>
-                              <div>
-                                <p className="text-sm text-neutral-600">Màu sắc:</p>
-                                <p className="font-medium text-neutral-900">{order.color}</p>
-                              </div>
-                              <div>
-                                <p className="text-sm text-neutral-600">Số lượng:</p>
-                                <p className="font-medium text-neutral-900">x{order.quantity}</p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between pt-4 border-t border-neutral-200">
-                              <div className="text-sm text-neutral-600">
-                                {order.completedAt && `Hoàn thành: ${order.completedAt}`}
-                                {order.estimatedCompletion && `Dự kiến: ${order.estimatedCompletion}`}
-                              </div>
-                              <p className="text-xl font-bold text-primary-600">
-                                {formatPrice(order.total)}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      )}
                     </CardBody>
                   </Card>
                 </div>
@@ -421,48 +484,17 @@ export default function DashboardPage() {
               {/* Profile Tab */}
               {activeTab === 'profile' && (
                 <div className="space-y-6">
-                  <Card>
-                    <CardHeader>
-                      <h3 className="text-xl font-display font-semibold text-neutral-900">
-                        Thông Tin Cá Nhân
-                      </h3>
-                    </CardHeader>
-                    <CardBody>
-                      <div className="space-y-4">
-                        <div>
-                          <label className="text-sm font-medium text-neutral-700">Họ và tên</label>
-                          <p className="text-lg text-neutral-900 mt-1">{user.displayName || 'Chưa cập nhật'}</p>
-                        </div>
-                        <div>
-                          <label className="text-sm font-medium text-neutral-700">Email</label>
-                          <p className="text-lg text-neutral-900 mt-1">{user.email}</p>
-                        </div>
-                        <div>
-                          <label className="text-sm font-medium text-neutral-700">Vai trò</label>
-                          <p className="text-lg text-neutral-900 mt-1 capitalize">{user.role}</p>
-                        </div>
-                      </div>
-                    </CardBody>
-                    <CardFooter>
-                      <Button variant="outline" size="md">
-                        <Settings className="w-4 h-4 mr-2" />
-                        Chỉnh Sửa Thông Tin
-                      </Button>
-                    </CardFooter>
-                  </Card>
+                  {/* Avatar & Basic Info */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <AvatarUploader user={user} />
+                    <ProfileForm user={user} />
+                  </div>
 
-                  <Card>
-                    <CardHeader>
-                      <h3 className="text-xl font-display font-semibold text-neutral-900">
-                        Bảo Mật
-                      </h3>
-                    </CardHeader>
-                    <CardBody>
-                      <Button variant="outline" size="md">
-                        Đổi Mật Khẩu
-                      </Button>
-                    </CardBody>
-                  </Card>
+                  {/* Address Form */}
+                  <AddressForm user={user} />
+
+                  {/* Change Password */}
+                  <ChangePasswordForm />
                 </div>
               )}
             </div>
@@ -470,5 +502,14 @@ export default function DashboardPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+// Export default with Suspense wrapper
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<DashboardLoading />}>
+      <DashboardContent />
+    </Suspense>
   );
 }

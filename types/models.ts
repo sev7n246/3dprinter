@@ -13,9 +13,18 @@ export interface User {
   email: string;
   displayName: string | null;
   photoURL: string | null;
+  phone: string | null;
+  defaultAddress: ShippingAddress | null;
   role: UserRole;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface UserProfileUpdate {
+  displayName?: string;
+  phone?: string;
+  photoURL?: string;
+  defaultAddress?: ShippingAddress;
 }
 
 // ===== MATERIAL TYPES =====
@@ -43,6 +52,7 @@ export interface Material {
 export interface ModelFile {
   id: string;
   userId: string;
+  userEmail: string;
   fileName: string;
   fileSize: number; // bytes
   fileType: 'stl' | 'obj';
@@ -149,12 +159,14 @@ export interface ShippingAddress {
 export interface Order {
   id: string;
   userId: string;
+  userEmail: string;
   orderNumber: string; // e.g., "ORD-20260112-0001"
   items: OrderItem[];
   pricing: PriceBreakdown;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   shippingAddress: ShippingAddress;
+  customerNotes?: string;
 
   // Payment info
   transactionId?: string;

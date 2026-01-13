@@ -1,0 +1,53 @@
+# Page snapshot
+
+```yaml
+- generic [active] [ref=e1]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - link "🖨️ 3D Print SaaS" [ref=e5] [cursor=pointer]:
+        - /url: /
+        - heading "🖨️ 3D Print SaaS" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Đăng nhập để tiếp tục
+    - generic [ref=e8]:
+      - heading "Đăng Nhập" [level=2] [ref=e11]
+      - generic [ref=e13]:
+        - generic [ref=e14]:
+          - generic [ref=e15]: Email
+          - textbox "Email" [ref=e16]:
+            - /placeholder: your@email.com
+            - text: ntoan2884@gmail.com
+        - generic [ref=e17]:
+          - generic [ref=e18]: Mật khẩu
+          - textbox "Mật khẩu" [ref=e19]:
+            - /placeholder: ••••••••
+            - text: Toan@123
+        - generic [ref=e20]:
+          - generic [ref=e21]:
+            - checkbox "Ghi nhớ đăng nhập" [ref=e22]
+            - generic [ref=e23]: Ghi nhớ đăng nhập
+          - button "Quên mật khẩu?" [ref=e24]
+        - button "Đăng Nhập" [ref=e25]
+      - paragraph [ref=e28]:
+        - text: Chưa có tài khoản?
+        - link "Đăng ký ngay" [ref=e29] [cursor=pointer]:
+          - /url: /register
+    - generic [ref=e35]: hoặc
+    - generic [ref=e36]:
+      - link "← Quay về trang chủ" [ref=e37] [cursor=pointer]:
+        - /url: /
+      - link "Tiếp tục không đăng nhập →" [ref=e38] [cursor=pointer]:
+        - /url: /upload
+  - region "Notifications alt+T"
+  - generic [ref=e43] [cursor=pointer]:
+    - button "Open Next.js Dev Tools" [ref=e44]:
+      - img [ref=e45]
+    - generic [ref=e48]:
+      - button "Open issues overlay" [ref=e49]:
+        - generic [ref=e50]:
+          - generic [ref=e51]: "0"
+          - generic [ref=e52]: "1"
+        - generic [ref=e53]: Issue
+      - button "Collapse issues badge" [ref=e54]:
+        - img [ref=e55]
+  - alert [ref=e57]
+```

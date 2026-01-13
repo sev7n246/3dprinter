@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/Button';
@@ -10,8 +10,23 @@ import { Card, CardHeader, CardBody, CardFooter } from '@/components/ui/Card';
 import { loginUser, resetPassword } from '@/lib/firebase/auth';
 import { useUserStore } from '@/store/userStore';
 
-export default function LoginPage() {
+// Loading fallback component
+function LoginLoading() {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-primary-50 to-secondary-50 flex items-center justify-center">
+      <div className="text-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-500 mx-auto mb-4"></div>
+        <p className="text-neutral-600">Đang tải...</p>
+      </div>
+    </div>
+  );
+}
+
+// Main login content component
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectUrl = searchParams.get('redirect');
   const setUser = useUserStore((state) => state.setUser);
 
   const [email, setEmail] = useState('');
@@ -32,10 +47,18 @@ export default function LoginPage() {
     try {
       const user = await loginUser(email, password);
       setUser(user);
-      toast.success('🎉 Đăng nhập thành công!');
-      router.push('/upload');
-    } catch (error: any) {
-      toast.error(error.message || 'Đăng nhập thất bại');
+      toast.success('Đăng nhập thành công!');
+
+      if (redirectUrl) {
+        router.push(redirectUrl);
+      } else if (user.role === 'admin') {
+        router.push('/admin');
+      } else {
+        router.push('/dashboard');
+      }
+    } catch (error: unknown) {
+      const err = error as Error;
+      toast.error(err.message || 'Đăng nhập thất bại');
     } finally {
       setIsLoading(false);
     }
@@ -55,8 +78,9 @@ export default function LoginPage() {
       toast.success('📧 Email đặt lại mật khẩu đã được gửi!');
       setShowResetPassword(false);
       setResetEmail('');
-    } catch (error: any) {
-      toast.error(error.message || 'Gửi email thất bại');
+    } catch (error: unknown) {
+      const err = error as Error;
+      toast.error(err.message || 'Gửi email thất bại');
     } finally {
       setIsLoading(false);
     }
@@ -65,7 +89,6 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-neutral-50 via-primary-50 to-secondary-50 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
-        {/* Header */}
         <div className="text-center mb-8">
           <Link href="/" className="inline-block">
             <h1 className="text-4xl font-display font-bold bg-gradient-primary bg-clip-text text-transparent">
@@ -77,7 +100,6 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Login/Reset Password Card */}
         <Card>
           <CardHeader>
             <h2 className="text-2xl font-display font-semibold text-neutral-900">
@@ -87,7 +109,6 @@ export default function LoginPage() {
 
           <CardBody>
             {!showResetPassword ? (
-              // Login Form
               <form onSubmit={handleLogin} className="space-y-4">
                 <Input
                   type="email"
@@ -138,7 +159,6 @@ export default function LoginPage() {
                 </Button>
               </form>
             ) : (
-              // Reset Password Form
               <form onSubmit={handleResetPassword} className="space-y-4">
                 <p className="text-sm text-neutral-600 mb-4">
                   Nhập email của bạn và chúng tôi sẽ gửi link đặt lại mật khẩu.
@@ -198,7 +218,6 @@ export default function LoginPage() {
           </CardFooter>
         </Card>
 
-        {/* Divider */}
         <div className="mt-6">
           <div className="relative">
             <div className="absolute inset-0 flex items-center">
@@ -212,7 +231,6 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Quick Links */}
         <div className="mt-6 text-center space-y-2">
           <Link href="/" className="block text-sm text-neutral-600 hover:text-primary-600">
             ← Quay về trang chủ
@@ -223,5 +241,14 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+// Export default with Suspense wrapper
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<LoginLoading />}>
+      <LoginContent />
+    </Suspense>
   );
 }

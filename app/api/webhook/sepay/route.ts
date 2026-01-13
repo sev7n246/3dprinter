@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { updateDocument } from '@/lib/firebase/firestore';
+import { getOrderById } from '@/lib/firebase/orders';
+import { sendOrderConfirmation, notifyAdminNewOrder, sendOrderStatusUpdate } from '@/lib/email/notifications';
 import crypto from 'crypto';
 
 /**
@@ -82,11 +84,22 @@ export async function POST(req: NextRequest) {
 
       console.log(`✅ Order #${order_id} marked as PAID`);
 
-      // TODO: Send confirmation email
-      // await sendOrderConfirmationEmail(order_id);
+      // Send email notifications
+      try {
+        const order = await getOrderById(order_id);
+        if (order) {
+          // Send confirmation email to customer
+          await sendOrderConfirmation(order);
+          console.log(`📧 Confirmation email sent for order #${order_id}`);
 
-      // TODO: Notify admin
-      // await notifyAdmin(`Order #${order_id} paid successfully`);
+          // Notify admin about paid order
+          await notifyAdminNewOrder(order);
+          console.log(`📧 Admin notified about paid order #${order_id}`);
+        }
+      } catch (emailError) {
+        // Don't fail the webhook if email fails
+        console.error('⚠️ Email notification failed:', emailError);
+      }
 
     } else if (status === 'failed') {
       // Update order as failed
@@ -96,8 +109,10 @@ export async function POST(req: NextRequest) {
 
       console.log(`❌ Payment failed for order #${order_id}`);
 
-      // TODO: Send failure notification
-      // await sendPaymentFailedEmail(order_id);
+      // Send failure notification
+      // Note: sendOrderStatusUpdate expects OrderStatus, so we skip for payment failures
+        // The order status is still 'pending' at this point
+        console.log(`⚠️ Payment failed for order #${order_id}. Consider sending custom failure email.`);
     }
 
     // STEP 3: Respond with 200 OK to acknowledge receipt

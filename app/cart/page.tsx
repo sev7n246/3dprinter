@@ -21,19 +21,8 @@ export default function CartPage() {
       return;
     }
 
-    setIsProcessing(true);
-    try {
-      // TODO: Create order in Firestore
-      // TODO: Redirect to payment
-      toast.success('Đang chuyển đến thanh toán...');
-      // Simulate delay
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      router.push('/checkout');
-    } catch (error) {
-      toast.error('Có lỗi xảy ra, vui lòng thử lại');
-    } finally {
-      setIsProcessing(false);
-    }
+    // Navigate to checkout page
+    router.push('/checkout');
   };
 
   const handleClearCart = () => {
